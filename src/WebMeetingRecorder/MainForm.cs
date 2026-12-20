@@ -24,6 +24,7 @@ public sealed class MainForm : Form
     private readonly Button browseButton = new() { Text = "参照...", AutoSize = true };
     private readonly CheckBox separateCheck = new() { Text = "相手の声・自分の声を個別ファイルにも保存する", AutoSize = true };
     private readonly CheckBox mp3Check = new() { Text = "停止後に MP3 に変換する（WAV は残す）", AutoSize = true };
+    private readonly CheckBox autoLevelCheck = new() { Text = "音量を自動でそろえる（文字起こし向け）", AutoSize = true, Checked = true };
     private readonly ProgressBar systemMeter = new() { Maximum = 100, Dock = DockStyle.Fill, Height = 16 };
     private readonly ProgressBar micMeter = new() { Maximum = 100, Dock = DockStyle.Fill, Height = 16 };
     private readonly Button recordButton = new() { Text = "● 録音開始", Dock = DockStyle.Fill, Height = 48, Font = new Font("Yu Gothic UI", 12f, FontStyle.Bold) };
@@ -79,6 +80,7 @@ public sealed class MainForm : Form
         AddRow("保存先:", folderBox, browseButton);
         AddWide(separateCheck);
         AddWide(mp3Check);
+        AddWide(autoLevelCheck);
         AddRow("相手レベル:", systemMeter);
         AddRow("自分レベル:", micMeter);
         AddWide(recordButton);
@@ -96,6 +98,7 @@ public sealed class MainForm : Form
             recorder.MicGain = micGainBar.Value / 100f;
             micGainLabel.Text = $"{micGainBar.Value}%";
         };
+        autoLevelCheck.CheckedChanged += (_, _) => recorder.AutoLevelEnabled = autoLevelCheck.Checked;
         recorder.Faulted += (_, ex) => BeginInvoke(() =>
         {
             StopRecording();
@@ -163,6 +166,7 @@ public sealed class MainForm : Form
             Directory.CreateDirectory(folderBox.Text);
             string path = Path.Combine(folderBox.Text, $"会議_{DateTime.Now:yyyyMMdd_HHmmss}.wav");
             recorder.MicGain = micGainBar.Value / 100f;
+            recorder.AutoLevelEnabled = autoLevelCheck.Checked;
             recorder.Start(enumerator.GetDevice(render.Id), enumerator.GetDevice(capture.Id), path, separateCheck.Checked);
         }
         catch (Exception ex)

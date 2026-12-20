@@ -95,11 +95,25 @@ public class AutoGainSampleProviderTests
         Assert.InRange(db, -22, -18);
     }
 
+    /// <summary>実機の小声（ヘッドセットマイクの生レベル RMS 約 -55 dBFS）が目標付近まで持ち上がる。</summary>
+    [Fact]
+    public void Whisper_IsBoostedTowardTarget()
+    {
+        const int sr = 48000;
+        var input = Sine(0.0025, 10, sr); // RMS 約 -55 dBFS
+        var output = Process(Create(input, sr), input.Length);
+
+        int lastSecond = sr * Channels;
+        double db = RmsDb(output, output.Length - lastSecond, lastSecond);
+        Assert.InRange(db, -22, -18);
+    }
+
+    /// <summary>実機の背景雑音（RMS 約 -71 dBFS）は持ち上げない。</summary>
     [Fact]
     public void BelowGate_IsNotBoosted()
     {
         const int sr = 48000;
-        var input = Sine(0.002, 10, sr);
+        var input = Sine(0.0004, 10, sr); // RMS 約 -71 dBFS
         var output = Process(Create(input, sr), input.Length);
 
         double ratio = Rms(output, 0, output.Length) / Rms(input, 0, input.Length);

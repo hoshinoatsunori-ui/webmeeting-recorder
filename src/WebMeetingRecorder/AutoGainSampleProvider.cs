@@ -11,11 +11,13 @@ internal sealed class AutoGainSampleProvider : ISampleProvider
 {
     private const double TargetRmsDb = -20;
     private const double MinGainDb = -12;
-    private const double MaxGainDb = 18;
-    private const double GateDb = -50;
+    // ヘッドセットの小声は生レベルで -50～-65 dBFS、背景雑音は -75～-80 dBFS だった（実測）。
+    // 小声を目標まで上げられるよう上限を +36dB、雑音とみなす線を -65 dBFS にしている。
+    private const double MaxGainDb = 36;
+    private const double GateDb = -65;
     private const double BlockSeconds = 0.05;
     private const double AttackSeconds = 0.3;
-    private const double ReleaseSeconds = 3.0;
+    private const double ReleaseSeconds = 1.0;
     private const double LimiterReleaseSeconds = 0.05;
     private const float Ceiling = 0.95f;
 

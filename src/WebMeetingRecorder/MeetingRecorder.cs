@@ -19,6 +19,8 @@ public sealed class MeetingRecorder : IDisposable
     private BufferedWaveProvider? systemBuffer;
     private BufferedWaveProvider? micBuffer;
     private VolumeSampleProvider? micVolume;
+    private AutoGainSampleProvider? systemAutoGain;
+    private AutoGainSampleProvider? micAutoGain;
     private TapSampleProvider? systemTap;
     private TapSampleProvider? micTap;
     private MixingSampleProvider? mixer;
@@ -64,6 +66,21 @@ public sealed class MeetingRecorder : IDisposable
         }
     }
 
+    private bool autoLevelEnabled = true;
+    /// <summary>相手・自分の音量を自動でそろえるか（録音中も切り替え可）。</summary>
+    public bool AutoLevelEnabled
+    {
+        get => autoLevelEnabled;
+        set
+        {
+            autoLevelEnabled = value;
+            var s = systemAutoGain;
+            if (s != null) s.Enabled = value;
+            var m = micAutoGain;
+            if (m != null) m.Enabled = value;
+        }
+    }
+
     public float TakeSystemPeak() => systemTap?.TakePeak() ?? 0f;
     public float TakeMicPeak() => micTap?.TakePeak() ?? 0f;
 
@@ -98,7 +115,10 @@ public sealed class MeetingRecorder : IDisposable
                 DiscardOnBufferOverflow = true,
                 ReadFully = true,
             };
-            ISampleProvider systemChain = SampleProviderHelpers.ToStereo(systemBuffer.ToSampleProvider());
+            systemAutoGain = new AutoGainSampleProvider(SampleProviderHelpers.ToStereo(systemBuffer.ToSampleProvider()))
+            {
+                Enabled = autoLevelEnabled,
+            };
 
             // --- 自分の声（マイク）---
             micBuffer = new BufferedWaveProvider(micFormat)
@@ -111,6 +131,8 @@ public sealed class MeetingRecorder : IDisposable
             if (micFormat.SampleRate != outputSampleRate)
                 micChain = new WdlResamplingSampleProvider(micChain, outputSampleRate);
             micVolume = new VolumeSampleProvider(micChain) { Volume = micGain };
+            // マイク音量（手動）をかけたあとで自動調整する
+            micAutoGain = new AutoGainSampleProvider(micVolume) { Enabled = autoLevelEnabled };
 
             MixFilePath = mixFilePath;
             mixWriter = new WaveFileWriter(mixFilePath, fileFormat);
@@ -129,8 +151,8 @@ public sealed class MeetingRecorder : IDisposable
                 MicFilePath = null;
             }
 
-            systemTap = new TapSampleProvider(systemChain, systemWriter == null ? null : (b, o, c) => WriteClamped(systemWriter, b, o, c));
-            micTap = new TapSampleProvider(micVolume, micWriter == null ? null : (b, o, c) => WriteClamped(micWriter, b, o, c));
+            systemTap = new TapSampleProvider(systemAutoGain, systemWriter == null ? null : (b, o, c) => WriteClamped(systemWriter, b, o, c));
+            micTap = new TapSampleProvider(micAutoGain,micWriter == null ? null : (b, o, c) => WriteClamped(micWriter, b, o, c));
 
             mixer = new MixingSampleProvider(mixFormat) { ReadFully = true };
             mixer.AddMixerInput(systemTap);
@@ -254,6 +276,8 @@ public sealed class MeetingRecorder : IDisposable
             micWriter = null;
             mixer = null;
             micVolume = null;
+            systemAutoGain = null;
+            micAutoGain = null;
             systemBuffer = null;
             micBuffer = null;
         }
