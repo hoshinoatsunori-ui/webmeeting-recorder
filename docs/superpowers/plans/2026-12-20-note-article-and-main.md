@@ -19,7 +19,7 @@
 
 - 記事・README・リリースノートは日本語。個人のメールアドレスなど個人情報を載せない（著作権者表記は `hoshinoatsunori-ui`）。
 - LICENSE は MIT、年 2026。
-- 記事の置き場所: `D:\Users\hoshi\Documents\note記事\`（リポジトリ外）。main には入れない。
+- 記事の置き場所: `ドキュメント\note記事\`（リポジトリ外）。main には入れない。
 - 現ブランチ `claude/sleepy-clarke-b39be8` は削除しない。
 - `dotnet` は `C:\Program Files\dotnet\dotnet.exe`。
 
@@ -78,7 +78,7 @@
 ### Task 3: note 記事の下書き
 
 **Files:**
-- Create: `D:\Users\hoshi\Documents\note記事\webmeeting-recorder.md`
+- Create: `ドキュメント\note記事\webmeeting-recorder.md`
 - Create: 同フォルダに画像を置く。
   - `01_screenshot.png`（Task 1 の画像のコピー）
   - 実測レベル表は記事の中に Markdown の表として書く。
