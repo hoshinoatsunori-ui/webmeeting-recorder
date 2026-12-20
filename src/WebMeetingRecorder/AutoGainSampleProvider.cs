@@ -18,12 +18,8 @@ internal sealed class AutoGainSampleProvider : ISampleProvider
     private const double BlockSeconds = 0.05;
     private const double AttackSeconds = 0.3;
     private const double ReleaseSeconds = 1.0;
-    private const double LimiterReleaseSeconds = 0.05;
-    private const float Ceiling = 0.95f;
 
     private static readonly double TargetRms = DbToLinear(TargetRmsDb);
-    private static readonly double MinGain = DbToLinear(MinGainDb);
-    private static readonly double MaxGain = DbToLinear(MaxGainDb);
     private static readonly double GateRms = DbToLinear(GateDb);
 
     private readonly ISampleProvider source;
@@ -31,12 +27,14 @@ internal sealed class AutoGainSampleProvider : ISampleProvider
     private readonly int blockFrames;
     private readonly double attackCoef;
     private readonly double releaseCoef;
-    private readonly double limiterReleaseCoef;
+    private readonly PeakLimiter limiter;
 
     private volatile bool enabled = true;
+    // 倍率は dB 単位で追従させる（線形だと大きな変化で「下げるのは速く」が逆転するため）
+    private double gainDb;
+    private double desiredGainDb;
     private double gain = 1;
-    private double desiredGain = 1;
-    private double limiterGain = 1;
+    private volatile float gateReferenceGain = 1f;
     private double blockSum;
     private int blockCount;
 
@@ -48,7 +46,7 @@ internal sealed class AutoGainSampleProvider : ISampleProvider
         blockFrames = Math.Max(1, (int)(sr * BlockSeconds));
         attackCoef = 1 - Math.Exp(-1 / (AttackSeconds * sr));
         releaseCoef = 1 - Math.Exp(-1 / (ReleaseSeconds * sr));
-        limiterReleaseCoef = 1 - Math.Exp(-1 / (LimiterReleaseSeconds * sr));
+        limiter = new PeakLimiter(sr);
     }
 
     public WaveFormat WaveFormat => source.WaveFormat;
@@ -58,6 +56,16 @@ internal sealed class AutoGainSampleProvider : ISampleProvider
     {
         get => enabled;
         set => enabled = value;
+    }
+
+    /// <summary>
+    /// この入力より前にかかっている手動の倍率（マイク音量スライダー）。
+    /// 雑音とみなす線はスライダー前の音量で判定する（スライダーで上げた雑音を持ち上げないため）。
+    /// </summary>
+    public float GateReferenceGain
+    {
+        get => gateReferenceGain;
+        set => gateReferenceGain = value;
     }
 
     /// <summary>現在の倍率（リミッター適用前）。</summary>
@@ -83,34 +91,30 @@ internal sealed class AutoGainSampleProvider : ISampleProvider
             if (++blockCount >= blockFrames)
             {
                 double rms = Math.Sqrt(blockSum / (blockFrames * channels));
-                if (rms >= GateRms)
-                    desiredGain = Math.Clamp(TargetRms / rms, MinGain, MaxGain);
+                if (rms / Math.Max(gateReferenceGain, 1e-6f) >= GateRms)
+                    desiredGainDb = Math.Clamp(20 * Math.Log10(TargetRms / rms), MinGainDb, MaxGainDb);
                 blockSum = 0;
                 blockCount = 0;
             }
 
             // --- 倍率の追従（下げるときは速く、上げるときはゆっくり）---
-            gain += (desiredGain - gain) * (desiredGain < gain ? attackCoef : releaseCoef);
+            gainDb += (desiredGainDb - gainDb) * (desiredGainDb < gainDb ? attackCoef : releaseCoef);
+            gain = DbToLinear(gainDb);
 
-            // --- リミッター ---
-            double peak = 0;
+            // --- 倍率をかけてからリミッター（音割れ防止）---
+            float g = (float)gain;
             for (int c = 0; c < channels; c++)
-                peak = Math.Max(peak, Math.Abs(buffer[i + c] * gain));
-            if (peak * limiterGain > Ceiling)
-                limiterGain = Ceiling / peak;
-            else
-                limiterGain += (1 - limiterGain) * limiterReleaseCoef;
-
-            float g = (float)(gain * limiterGain);
-            for (int c = 0; c < channels; c++)
-                buffer[i + c] = Math.Clamp(buffer[i + c] * g, -Ceiling, Ceiling);
+                buffer[i + c] *= g;
+            limiter.ProcessFrame(buffer, i, channels);
         }
         return read;
     }
 
     private void Reset()
     {
-        gain = desiredGain = limiterGain = 1;
+        gainDb = desiredGainDb = 0;
+        gain = 1;
+        limiter.Reset();
         blockSum = 0;
         blockCount = 0;
     }

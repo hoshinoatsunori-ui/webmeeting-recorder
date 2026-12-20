@@ -24,6 +24,7 @@ public sealed class MeetingRecorder : IDisposable
     private TapSampleProvider? systemTap;
     private TapSampleProvider? micTap;
     private MixingSampleProvider? mixer;
+    private PeakLimiterSampleProvider? mixOutput;
 
     private WaveFileWriter? mixWriter;
     private WaveFileWriter? systemWriter;
@@ -63,6 +64,8 @@ public sealed class MeetingRecorder : IDisposable
             micGain = value;
             var v = micVolume;
             if (v != null) v.Volume = value;
+            var a = micAutoGain;
+            if (a != null) a.GateReferenceGain = value;
         }
     }
 
@@ -132,7 +135,7 @@ public sealed class MeetingRecorder : IDisposable
                 micChain = new WdlResamplingSampleProvider(micChain, outputSampleRate);
             micVolume = new VolumeSampleProvider(micChain) { Volume = micGain };
             // マイク音量（手動）をかけたあとで自動調整する
-            micAutoGain = new AutoGainSampleProvider(micVolume) { Enabled = autoLevelEnabled };
+            micAutoGain = new AutoGainSampleProvider(micVolume) { Enabled = autoLevelEnabled, GateReferenceGain = micGain };
 
             MixFilePath = mixFilePath;
             mixWriter = new WaveFileWriter(mixFilePath, fileFormat);
@@ -157,6 +160,8 @@ public sealed class MeetingRecorder : IDisposable
             mixer = new MixingSampleProvider(mixFormat) { ReadFully = true };
             mixer.AddMixerInput(systemTap);
             mixer.AddMixerInput(micTap);
+            // 2 人が同時に話して和が大きくなっても音割れしないよう、ミックス後にリミッターを通す
+            mixOutput = new PeakLimiterSampleProvider(mixer);
 
             // 何も再生されていない間、WASAPI ループバックはデータを返さない（録音が詰まる）ため、
             // 同じ出力デバイスに無音を流し続けてループバックのデータを途切れさせない。
@@ -198,7 +203,7 @@ public sealed class MeetingRecorder : IDisposable
         if (e.BytesRecorded <= 0) return;
         lock (sync)
         {
-            if (!running || systemBuffer == null || mixer == null || mixWriter == null) return;
+            if (!running || systemBuffer == null || mixOutput == null || mixWriter == null) return;
 
             systemBuffer.AddSamples(e.Buffer, 0, e.BytesRecorded);
 
@@ -207,7 +212,7 @@ public sealed class MeetingRecorder : IDisposable
             int samples = frames * 2;
             if (mixBuffer.Length < samples) mixBuffer = new float[samples];
 
-            int read = mixer.Read(mixBuffer, 0, samples);
+            int read = mixOutput.Read(mixBuffer, 0, samples);
             SampleProviderHelpers.Clamp(mixBuffer, 0, read);
             mixWriter.WriteSamples(mixBuffer, 0, read);
             framesWritten += read / 2;
@@ -275,6 +280,7 @@ public sealed class MeetingRecorder : IDisposable
             systemWriter = null;
             micWriter = null;
             mixer = null;
+            mixOutput = null;
             micVolume = null;
             systemAutoGain = null;
             micAutoGain = null;

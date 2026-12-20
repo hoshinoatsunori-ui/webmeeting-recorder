@@ -131,6 +131,34 @@ public class AutoGainSampleProviderTests
         Assert.True(max <= 0.95f, $"max = {max}");
     }
 
+    /// <summary>小声で倍率が上がり切った後に普通の声が来たら、1 秒以内に目標倍率の 3dB 以内まで下がる（dB 単位で追従）。</summary>
+    [Fact]
+    public void LoudAfterWhisper_GainFallsWithinOneSecond()
+    {
+        const int sr = 48000;
+        var input = Sine(0.0025, 5, sr).Concat(Sine(0.3, 1, sr)).ToArray();
+        var agc = Create(input, sr);
+        Process(agc, input.Length);
+
+        double desiredDb = -20 - 20 * Math.Log10(0.3 / Math.Sqrt(2)); // 約 -6.5 dB
+        double gainDb = 20 * Math.Log10(agc.CurrentGain);
+        Assert.InRange(gainDb, desiredDb - 3, desiredDb + 3);
+    }
+
+    /// <summary>マイク音量スライダーで持ち上げた雑音は、雑音のまま扱う（線はスライダー前の音量で判定）。</summary>
+    [Fact]
+    public void NoiseRaisedBySlider_IsNotBoosted()
+    {
+        const int sr = 48000;
+        var input = Sine(0.00035 * 3, 10, sr); // 生 -72 dBFS の雑音をスライダー 300% にした（約 -62.5 dBFS）
+        var agc = Create(input, sr);
+        agc.GateReferenceGain = 3f;
+        var output = Process(agc, input.Length);
+
+        double ratio = Rms(output, 0, output.Length) / Rms(input, 0, input.Length);
+        Assert.InRange(ratio, 0.95, 1.05);
+    }
+
     [Fact]
     public void Disabled_PassesThroughUnchanged()
     {
