@@ -31,6 +31,8 @@ public sealed class MainForm : Form
     private readonly Button recordButton = new() { Text = "● 録音開始", Dock = DockStyle.Fill, Height = 48, Font = new Font("Yu Gothic UI", 12f, FontStyle.Bold) };
     private readonly Label elapsedLabel = new() { Text = "00:00:00", AutoSize = true, Font = new Font("Consolas", 16f), Anchor = AnchorStyles.None };
     private readonly Button openFolderButton = new() { Text = "保存フォルダを開く", AutoSize = true };
+    private readonly Button sendButton = new() { Text = "iPhone に送る...", AutoSize = true };
+    private SendToPhoneForm? sendForm;
     private readonly Label statusLabel = new() { Text = "待機中", AutoSize = true, Dock = DockStyle.Fill };
 
     private float systemLevel, micLevel;
@@ -86,7 +88,10 @@ public sealed class MainForm : Form
         AddRow("自分レベル:", micMeter);
         AddWide(recordButton);
         AddWide(elapsedLabel);
-        AddRow("", statusLabel, openFolderButton);
+        var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+        buttons.Controls.Add(sendButton);
+        buttons.Controls.Add(openFolderButton);
+        AddRow("", statusLabel, buttons);
 
         Controls.Add(layout);
 
@@ -94,6 +99,7 @@ public sealed class MainForm : Form
         browseButton.Click += (_, _) => BrowseFolder();
         recordButton.Click += (_, _) => ToggleRecording();
         openFolderButton.Click += (_, _) => OpenFolder();
+        sendButton.Click += (_, _) => OpenSendForm();
         micGainBar.ValueChanged += (_, _) =>
         {
             recorder.MicGain = micGainBar.Value / 100f;
@@ -140,6 +146,18 @@ public sealed class MainForm : Form
     {
         using var dlg = new FolderBrowserDialog { SelectedPath = folderBox.Text, UseDescriptionForTitle = true, Description = "録音ファイルの保存先" };
         if (dlg.ShowDialog(this) == DialogResult.OK) folderBox.Text = dlg.SelectedPath;
+    }
+
+    private void OpenSendForm()
+    {
+        if (sendForm is { IsDisposed: false })
+        {
+            sendForm.Activate();
+            return;
+        }
+        Directory.CreateDirectory(folderBox.Text);
+        sendForm = new SendToPhoneForm(folderBox.Text, GetExcludedPaths, SetBusy);
+        sendForm.Show(this);
     }
 
     private void OpenFolder()
@@ -260,6 +278,7 @@ public sealed class MainForm : Form
         recordButton.BackColor = recording ? Color.MistyRose : SystemColors.Control;
         renderCombo.Enabled = captureCombo.Enabled = refreshButton.Enabled = !recording;
         folderBox.Enabled = browseButton.Enabled = separateCheck.Enabled = !recording;
+        sendButton.Enabled = !recording;
     }
 
     private void UpdateUi()

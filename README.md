@@ -83,6 +83,7 @@ GitHub に push すると GitHub Actions（`.github/workflows/build.yml`）が W
 ## 使用ライブラリ
 
 - [NAudio](https://github.com/naudio/NAudio) 2.2.1（MIT License）
+- [QRCoder](https://github.com/codebude/QRCoder) 1.10.0（MIT License）
 
 ## ライセンス
 
