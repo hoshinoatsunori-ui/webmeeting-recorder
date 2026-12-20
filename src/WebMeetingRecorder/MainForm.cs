@@ -23,7 +23,8 @@ public sealed class MainForm : Form
     private readonly TextBox folderBox = new() { Dock = DockStyle.Fill };
     private readonly Button browseButton = new() { Text = "参照...", AutoSize = true };
     private readonly CheckBox separateCheck = new() { Text = "相手の声・自分の声を個別ファイルにも保存する", AutoSize = true };
-    private readonly CheckBox mp3Check = new() { Text = "停止後に MP3 に変換する（WAV は残す）", AutoSize = true };
+    private readonly CheckBox mp3Check = new() { Text = "停止後に MP3 に変換する（WAV は残す）", AutoSize = true, Checked = true };
+    private readonly HashSet<string> busyPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly CheckBox autoLevelCheck = new() { Text = "音量を自動でそろえる（文字起こし向け）", AutoSize = true, Checked = true };
     private readonly ProgressBar systemMeter = new() { Maximum = 100, Dock = DockStyle.Fill, Height = 16 };
     private readonly ProgressBar micMeter = new() { Maximum = 100, Dock = DockStyle.Fill, Height = 16 };
@@ -201,14 +202,14 @@ public sealed class MainForm : Form
         statusLabel.Text = "MP3 に変換中...";
         recordButton.Enabled = false;
         var errors = new List<string>();
+        foreach (var wav in wavFiles) SetBusy(wav, true);
         await Task.Run(() =>
         {
             foreach (var wav in wavFiles)
             {
                 try
                 {
-                    using var reader = new WaveFileReader(wav);
-                    MediaFoundationEncoder.EncodeToMp3(reader, Path.ChangeExtension(wav, ".mp3"), 192000);
+                    Mp3Converter.Convert(wav);
                 }
                 catch (Exception ex)
                 {
@@ -216,6 +217,7 @@ public sealed class MainForm : Form
                 }
             }
         });
+        foreach (var wav in wavFiles) SetBusy(wav, false);
         recordButton.Enabled = true;
         if (errors.Count == 0)
         {
@@ -227,6 +229,29 @@ public sealed class MainForm : Form
             MessageBox.Show(this, "MP3 変換に失敗しました。WAV ファイルは保存されています。\n\n" + string.Join("\n", errors),
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+    /// <summary>変換中などで、iPhone へ送る一覧から外すファイルを登録・解除する（どのスレッドからでも可）。</summary>
+    private void SetBusy(string path, bool busy)
+    {
+        lock (busyPaths)
+        {
+            if (busy) busyPaths.Add(Path.GetFullPath(path));
+            else busyPaths.Remove(Path.GetFullPath(path));
+        }
+    }
+
+    /// <summary>iPhone へ送る一覧から外すファイル（録音中・変換中）。サーバーのスレッドから呼ばれる。</summary>
+    private IReadOnlySet<string> GetExcludedPaths()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        lock (busyPaths) set.UnionWith(busyPaths);
+        if (recorder.IsRecording)
+        {
+            foreach (var p in new[] { recorder.MixFilePath, recorder.SystemFilePath, recorder.MicFilePath })
+                if (p != null) set.Add(Path.GetFullPath(p));
+        }
+        return set;
     }
 
     private void SetRecordingUi(bool recording)
