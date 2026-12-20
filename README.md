@@ -2,6 +2,15 @@
 
 ヘッドセットで参加している Web 会議（Teams / Zoom / Google Meet など）を、**相手の声と自分の声の両方**を含めて録音する Windows デスクトップアプリです。
 
+![画面](docs/images/screenshot.png)
+
+## ダウンロード
+
+[Releases](https://github.com/hoshinoatsunori-ui/webmeeting-recorder/releases/latest) から `WebMeetingRecorder.exe` をダウンロードして実行します（インストール不要、.NET のインストールも不要）。
+
+> 署名のない exe のため、初回起動時に「Windows によって PC が保護されました」と表示されることがあります。
+> 「詳細情報」→「実行」で起動できます。
+
 ## 仕組み
 
 | 録音対象 | 取得方法 |
@@ -25,6 +34,15 @@
 - 停止後の MP3 変換（Windows 標準の Media Foundation を使用。WAV も残ります）
 
 保存先の既定は `ドキュメント\WebMeetingRecordings\会議_yyyyMMdd_HHmmss.wav` です。
+
+## 音量の自動調整
+
+文字起こし（NotebookLM など）の精度を上げるため、相手の声・自分の声それぞれの音量を自動でそろえます。
+
+- 50ms ごとに音量（RMS）を測り、目標 -20 dBFS に近づける（倍率は -12 〜 +36 dB）
+- -65 dBFS 未満は「話していない」とみなして倍率を上げない（背景の雑音を持ち上げない）。マイク音量スライダーで上げた分は差し引いて判定する
+- 倍率は dB 単位で滑らかに追従（下げるときは 0.3 秒、上げるときは 1 秒）
+- 各トラックとミックスの両方にリミッターを入れ、音割れを防ぐ
 
 ## 使い方
 
@@ -53,9 +71,19 @@ dotnet run --project src/WebMeetingRecorder
 dotnet publish src/WebMeetingRecorder -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
 ```
 
-GitHub に push すると GitHub Actions（`.github/workflows/build.yml`）が Windows 上でビルドし、
+テスト:
+
+```powershell
+dotnet test tests/WebMeetingRecorder.Tests
+```
+
+GitHub に push すると GitHub Actions（`.github/workflows/build.yml`）が Windows 上でテストとビルドを行い、
 `WebMeetingRecorder-win-x64` という名前の成果物（exe）をダウンロードできます。
 
 ## 使用ライブラリ
 
 - [NAudio](https://github.com/naudio/NAudio) 2.2.1（MIT License）
+
+## ライセンス
+
+[MIT License](LICENSE)
