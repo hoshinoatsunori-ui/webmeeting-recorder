@@ -8,12 +8,12 @@ public class AppInfoTests
     [Fact]
     public void DisplayVersion_MatchesProjectVersion()
     {
-        Assert.Equal("1.1.0", AppInfo.DisplayVersion);
+        Assert.Equal("1.2.0", AppInfo.DisplayVersion);
     }
 
     [Fact]
     public void WindowTitle_IncludesVersion()
     {
-        Assert.Equal("Web会議レコーダー v1.1.0", AppInfo.WindowTitle);
+        Assert.Equal("Web会議レコーダー v1.2.0", AppInfo.WindowTitle);
     }
 }
