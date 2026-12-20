@@ -8,17 +8,19 @@ namespace WebMeetingRecorder.Tests;
 public class LanFileServerRouteTests
 {
     [Theory]
-    [InlineData("GET", "/T/", "Index", -1)]
-    [InlineData("GET", "/T/guide", "Guide", -1)]
-    [InlineData("GET", "/T/f/3", "File", 3)]
-    [InlineData("GET", "/X/", "NotFound", -1)]
-    [InlineData("POST", "/T/", "MethodNotAllowed", -1)]
-    [InlineData("GET", "/T/f/../x", "NotFound", -1)]
-    [InlineData("GET", "/T/f/-1", "NotFound", -1)]
-    [InlineData("GET", "/favicon.ico", "NotFound", -1)]
-    [InlineData("GET", "/T", "NotFound", -1)]
-    public void ParseRoute_Cases(string method, string path, string kind, int index) =>
-        Assert.Equal(new Route(Enum.Parse<RouteKind>(kind), index), LanFileServer.ParseRoute(method, path, "T"));
+    [InlineData("GET", "/T/", "Index", null)]
+    [InlineData("GET", "/T/guide", "Guide", null)]
+    [InlineData("GET", "/T/f/20261220153012", "File", "20261220153012")]
+    [InlineData("GET", "/T/f/3", "NotFound", null)]
+    [InlineData("GET", "/T/f/202612201530120", "NotFound", null)]
+    [InlineData("GET", "/X/", "NotFound", null)]
+    [InlineData("POST", "/T/", "MethodNotAllowed", null)]
+    [InlineData("GET", "/T/f/../x", "NotFound", null)]
+    [InlineData("GET", "/T/f/-1", "NotFound", null)]
+    [InlineData("GET", "/favicon.ico", "NotFound", null)]
+    [InlineData("GET", "/T", "NotFound", null)]
+    public void ParseRoute_Cases(string method, string path, string kind, string? id) =>
+        Assert.Equal(new Route(Enum.Parse<RouteKind>(kind), id), LanFileServer.ParseRoute(method, path, "T"));
 
     [Fact]
     public void ContentDisposition_EncodesUtf8()
@@ -65,13 +67,58 @@ public sealed class LanFileServerTests : IDisposable
 
     private string Base => $"http://127.0.0.1:{server.Port}/{server.Token}/";
 
+    private string FileUrl(int i) => Base + "f/" + items[i].Id;
+
+    private static string IdOf(string name) => name.Substring(3, 8) + name.Substring(12, 6); // 会議_yyyyMMdd_HHmmss
+
+    /// <summary>一覧を開いた後に新しい録音が増えても、タップしたリンクは同じ録音を返す。</summary>
+    [Fact]
+    public async Task NewRecordingAddedAfterListing_LinkStillReturnsSameFile()
+    {
+        var older = AddFile("会議_20261220_100000.mp3", 1000);
+        var page = await http.GetStringAsync(Base);
+        string link = FileUrl(0);
+        Assert.Contains(link.Substring(link.IndexOf("/f/", StringComparison.Ordinal)), page);
+
+        AddFile("会議_20261221_090000.mp3", 2000);
+        items.Reverse(); // 新しい順なので、新しい録音が先頭に入る
+
+        Assert.Equal(older, await http.GetByteArrayAsync(link));
+    }
+
+    /// <summary>トークンを知らない接続では、30 分の自動停止が延びない。</summary>
+    [Fact]
+    public async Task WrongToken_DoesNotUpdateLastActivity()
+    {
+        var before = server.LastActivityUtc;
+        await Task.Delay(20);
+        await http.GetAsync($"http://127.0.0.1:{server.Port}/wrongtoken/");
+        Assert.Equal(before, server.LastActivityUtc);
+    }
+
+    /// <summary>接続したまま何も送らない相手は、時間切れで切断される。</summary>
+    [Fact]
+    public async Task IdleConnection_IsClosedAfterTimeout()
+    {
+        using var s2 = new LanFileServer(() => items, IPAddress.Loopback, preferredPort: 0) { RequestTimeout = TimeSpan.FromMilliseconds(300) };
+        s2.Start();
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, s2.Port);
+        var stream = client.GetStream();
+
+        var read = stream.ReadAsync(new byte[1]).AsTask();
+        var done = await Task.WhenAny(read, Task.Delay(5000));
+        Assert.Same(read, done);
+        Assert.Equal(0, await read);
+    }
+
     private byte[] AddFile(string name, int size)
     {
         var data = new byte[size];
         new Random(size).NextBytes(data);
         string p = Path.Combine(dir, name);
         File.WriteAllBytes(p, data);
-        items.Add(new SendableRecording(p, RecordingCatalog.ToDownloadName(name), size, DateTime.Now, false));
+        items.Add(new SendableRecording(p, RecordingCatalog.ToDownloadName(name), size, DateTime.Now, false, IdOf(name)));
         return data;
     }
 
@@ -89,7 +136,7 @@ public sealed class LanFileServerTests : IDisposable
     public async Task File_ReturnsBytesAndHeaders()
     {
         var data = AddFile("会議_20261220_153012.mp3", 300_000);
-        var res = await http.GetAsync(Base + "f/0");
+        var res = await http.GetAsync(FileUrl(0));
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         Assert.Equal("audio/mpeg", res.Content.Headers.ContentType?.MediaType);
         Assert.Equal(data.Length, res.Content.Headers.ContentLength);
@@ -108,7 +155,7 @@ public sealed class LanFileServerTests : IDisposable
     public async Task IndexOutOfRange_Returns404()
     {
         AddFile("会議_20261220_153012.mp3", 10);
-        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Base + "f/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Base + "f/20991231235959")).StatusCode);
     }
 
     [Fact]
@@ -122,7 +169,7 @@ public sealed class LanFileServerTests : IDisposable
     public async Task RangeHeader_IsIgnoredAndFullFileReturned()
     {
         var data = AddFile("会議_20261220_153012.mp3", 1000);
-        var req = new HttpRequestMessage(HttpMethod.Get, Base + "f/0");
+        var req = new HttpRequestMessage(HttpMethod.Get, FileUrl(0));
         req.Headers.Range = new RangeHeaderValue(0, 9);
         var res = await http.SendAsync(req);
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
@@ -133,7 +180,7 @@ public sealed class LanFileServerTests : IDisposable
     public async Task ClientAbortMidDownload_ServerKeepsServing()
     {
         AddFile("会議_20261220_153012.mp3", 5_000_000);
-        using (var res = await http.GetAsync(Base + "f/0", HttpCompletionOption.ResponseHeadersRead))
+        using (var res = await http.GetAsync(FileUrl(0), HttpCompletionOption.ResponseHeadersRead))
         using (var s = await res.Content.ReadAsStreamAsync())
         {
             var buf = new byte[1024];
@@ -168,7 +215,7 @@ public sealed class LanFileServerTests : IDisposable
     {
         AddFile("会議_20261220_153012.mp3", 10);
         File.Delete(items[0].Path);
-        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(Base + "f/0")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(FileUrl(0))).StatusCode);
     }
 
     [Fact]

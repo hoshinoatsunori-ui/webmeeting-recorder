@@ -7,7 +7,7 @@ namespace WebMeetingRecorder;
 
 internal enum RouteKind { Index, Guide, File, NotFound, MethodNotAllowed }
 
-internal readonly record struct Route(RouteKind Kind, int Index = -1);
+internal readonly record struct Route(RouteKind Kind, string? Id = null);
 
 /// <summary>
 /// 同じ Wi-Fi の iPhone へ録音を配る最小限の HTTP サーバー。
@@ -18,6 +18,9 @@ internal sealed class LanFileServer : IDisposable
 {
     private const int MaxHeaderBytes = 8 * 1024;
     private const int MaxDiscardBodyBytes = 64 * 1024;
+    private const int MaxConnections = 16;
+
+    private readonly SemaphoreSlim connectionSlots = new(MaxConnections, MaxConnections);
 
     private readonly Func<IReadOnlyList<SendableRecording>> listProvider;
     private readonly IPAddress bindAddress;
@@ -26,7 +29,6 @@ internal sealed class LanFileServer : IDisposable
 
     private TcpListener? listener;
     private CancellationTokenSource? cts;
-    private IReadOnlyList<SendableRecording>? lastListing;
     private long lastActivityTicks = DateTime.UtcNow.Ticks;
 
     public LanFileServer(Func<IReadOnlyList<SendableRecording>> listProvider, IPAddress? bindAddress = null, int preferredPort = 8765)
@@ -36,6 +38,9 @@ internal sealed class LanFileServer : IDisposable
         this.preferredPort = preferredPort;
         Token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
+
+    /// <summary>リクエストヘッダ（と捨てる本文）を受け取り終えるまでの制限時間。</summary>
+    public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(15);
 
     public string Token { get; }
     public int Port { get; private set; }
@@ -109,7 +114,17 @@ internal sealed class LanFileServer : IDisposable
             {
                 return;
             }
-            _ = Task.Run(() => HandleClientAsync(client, ct));
+            // 同時接続数を制限する（大量の接続で資源を食いつぶされないように）。上限を超えた接続はすぐ閉じる
+            if (!connectionSlots.Wait(0))
+            {
+                client.Dispose();
+                continue;
+            }
+            _ = Task.Run(async () =>
+            {
+                try { await HandleClientAsync(client, ct); }
+                finally { connectionSlots.Release(); }
+            });
         }
     }
 
@@ -122,9 +137,15 @@ internal sealed class LanFileServer : IDisposable
                 if (client.Client.RemoteEndPoint is not IPEndPoint remote || !NetworkAddress.IsPrivate(remote.Address))
                     return; // LAN 外からは応答せずに切断
 
-                Touch();
                 var stream = client.GetStream();
-                var request = await ReadRequestAsync(stream, ct);
+
+                // 何も送ってこない接続を待ち続けないよう、リクエストの受信には制限時間を設ける
+                (string Method, string Path)? request;
+                using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    readCts.CancelAfter(RequestTimeout);
+                    request = await ReadRequestAsync(stream, readCts.Token);
+                }
                 if (request == null)
                 {
                     await WriteTextAsync(stream, 400, "Bad Request", "text/plain", "Bad Request", ct);
@@ -132,18 +153,19 @@ internal sealed class LanFileServer : IDisposable
                 }
 
                 var route = ParseRoute(request.Value.Method, request.Value.Path, Token);
+                // トークンが合うときだけ「操作あり」とみなす（無関係な接続で自動停止が延びないように）
+                if (route.Kind is RouteKind.Index or RouteKind.Guide or RouteKind.File)
+                    Touch();
                 switch (route.Kind)
                 {
                     case RouteKind.Index:
-                        var listing = listProvider();
-                        lock (sync) lastListing = listing;
-                        await WriteTextAsync(stream, 200, "OK", "text/html", PhonePages.RenderIndex(listing, Token), ct);
+                        await WriteTextAsync(stream, 200, "OK", "text/html", PhonePages.RenderIndex(listProvider(), Token), ct);
                         break;
                     case RouteKind.Guide:
                         await WriteTextAsync(stream, 200, "OK", "text/html", PhonePages.RenderGuide(Token), ct);
                         break;
                     case RouteKind.File:
-                        await SendFileAsync(stream, route.Index, ct);
+                        await SendFileAsync(stream, route.Id!, ct);
                         break;
                     case RouteKind.MethodNotAllowed:
                         await WriteTextAsync(stream, 405, "Method Not Allowed", "text/plain", "Method Not Allowed", ct);
@@ -160,17 +182,15 @@ internal sealed class LanFileServer : IDisposable
         }
     }
 
-    private async Task SendFileAsync(NetworkStream stream, int index, CancellationToken ct)
+    private async Task SendFileAsync(NetworkStream stream, string id, CancellationToken ct)
     {
-        IReadOnlyList<SendableRecording> listing;
-        lock (sync) listing = lastListing ?? listProvider();
-        if (index >= listing.Count)
+        // 番号ではなく録音日時の ID で探す（一覧を開いた後に録音が増えても、タップした録音を返すため）
+        var item = listProvider().FirstOrDefault(r => r.Id == id);
+        if (item == null)
         {
             await WriteTextAsync(stream, 404, "Not Found", "text/plain", "Not Found", ct);
             return;
         }
-
-        var item = listing[index];
         FileStream fs;
         try
         {
@@ -219,11 +239,8 @@ internal sealed class LanFileServer : IDisposable
         string rest = path[prefix.Length..];
         if (rest.Length == 0) return new Route(RouteKind.Index);
         if (rest == "guide") return new Route(RouteKind.Guide);
-        if (rest.StartsWith("f/", StringComparison.Ordinal)
-            && rest.Length > 2 && rest.Length <= 8
-            && rest.Skip(2).All(char.IsAsciiDigit)
-            && int.TryParse(rest.AsSpan(2), out int n))
-            return new Route(RouteKind.File, n);
+        if (rest.Length == 2 + 14 && rest.StartsWith("f/", StringComparison.Ordinal) && rest.Skip(2).All(char.IsAsciiDigit))
+            return new Route(RouteKind.File, rest[2..]);
         return new Route(RouteKind.NotFound);
     }
 

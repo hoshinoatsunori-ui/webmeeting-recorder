@@ -42,6 +42,7 @@ public sealed class RecordingCatalogTests : IDisposable
         Assert.Equal("会議_2026-12-21_0900.mp3", list[0].DownloadName);
         Assert.Equal("会議_2026-12-20_1000.mp3", list[1].DownloadName);
         Assert.Equal(new DateTime(2026, 12, 21, 9, 0, 0), list[0].RecordedAt);
+        Assert.Equal("20261221090000", list[0].Id);
     }
 
     [Fact]

@@ -46,7 +46,7 @@ internal static class PhonePages
               .Append($"<div class=\"meta\">{r.RecordedAt:yyyy/MM/dd HH:mm} ・ {r.Size / 1_000_000.0:0.0} MB</div>");
             if (r.ExceedsNotebookLmLimit)
                 sb.Append($"<div class=\"warn\">{OverLimitWarning}</div>");
-            sb.Append($"<a class=\"btn\" href=\"/{token}/f/{i}\">ダウンロード</a></div>");
+            sb.Append($"<a class=\"btn\" href=\"/{token}/f/{r.Id}\">ダウンロード</a></div>");
         }
         sb.Append("<p class=\"note\">ダウンロード後は「ファイル」アプリに保存されます。一覧はページを再読み込みすると更新されます。</p>");
         End(sb);

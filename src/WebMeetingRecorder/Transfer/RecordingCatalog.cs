@@ -4,7 +4,8 @@ using System.Text.RegularExpressions;
 namespace WebMeetingRecorder;
 
 /// <summary>iPhone へ送れる録音 1 件。</summary>
-internal sealed record SendableRecording(string Path, string DownloadName, long Size, DateTime RecordedAt, bool ExceedsNotebookLmLimit);
+/// <param name="Id">録音日時（yyyyMMddHHmmss）。配信ページのリンクに使う、一覧が変わっても変わらない ID。</param>
+internal sealed record SendableRecording(string Path, string DownloadName, long Size, DateTime RecordedAt, bool ExceedsNotebookLmLimit, string Id);
 
 /// <summary>保存フォルダから、iPhone へ送る対象（ミックスの MP3）を集める。</summary>
 internal static partial class RecordingCatalog
@@ -30,7 +31,8 @@ internal static partial class RecordingCatalog
                     ToDownloadName(info.Name),
                     info.Length,
                     ParseRecordedAt(info.Name) ?? info.LastWriteTime,
-                    info.Length > NotebookLmLimitBytes);
+                    info.Length > NotebookLmLimitBytes,
+                    IdOf(info.Name));
             })
             .OrderByDescending(r => r.RecordedAt)
             .ToList();
@@ -54,6 +56,12 @@ internal static partial class RecordingCatalog
         var at = ParseRecordedAt(fileName);
         if (!m.Success || at == null) return fileName;
         return $"会議_{at.Value:yyyy-MM-dd_HHmm}{m.Groups[3].Value}";
+    }
+
+    private static string IdOf(string fileName)
+    {
+        var m = MixName().Match(fileName);
+        return m.Groups[1].Value + m.Groups[2].Value;
     }
 
     private static bool IsMix(string path) => MixName().IsMatch(Path.GetFileName(path));

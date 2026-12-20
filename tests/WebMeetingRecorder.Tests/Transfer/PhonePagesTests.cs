@@ -7,8 +7,8 @@ public class PhonePagesTests
     private const string Token = "abcDEF123_-xyzXYZ00000";
     private const string Warning = "200MB を超えています（NotebookLM に入らない可能性があります）";
 
-    private static SendableRecording Item(string name, long size = 1_000_000, bool over = false) =>
-        new(@"C:\x\" + name, name, size, new DateTime(2026, 12, 20, 15, 30, 0), over);
+    private static SendableRecording Item(string name, long size = 1_000_000, bool over = false, string id = "20261220153000") =>
+        new(@"C:\x\" + name, name, size, new DateTime(2026, 12, 20, 15, 30, 0), over, id);
 
     private static int Count(string s, string sub)
     {
@@ -20,10 +20,10 @@ public class PhonePagesTests
     [Fact]
     public void RenderIndex_LinksEachItemByIndex()
     {
-        var html = PhonePages.RenderIndex(new[] { Item("会議_2026-12-21_0900.mp3"), Item("会議_2026-12-20_1530.mp3") }, Token);
+        var html = PhonePages.RenderIndex(new[] { Item("会議_2026-12-21_0900.mp3", id: "20261221090000"), Item("会議_2026-12-20_1530.mp3", id: "20261220153000") }, Token);
 
-        Assert.Contains($"href=\"/{Token}/f/0\"", html);
-        Assert.Contains($"href=\"/{Token}/f/1\"", html);
+        Assert.Contains($"href=\"/{Token}/f/20261221090000\"", html);
+        Assert.Contains($"href=\"/{Token}/f/20261220153000\"", html);
         Assert.Contains("会議_2026-12-21_0900.mp3", html);
         Assert.Contains("会議_2026-12-20_1530.mp3", html);
     }
